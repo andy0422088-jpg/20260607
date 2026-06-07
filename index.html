@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RAG · 多策略文件問答系統</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:         #080c09;
+  --bg2:        #0d1210;
+  --panel:      #111714;
+  --border:     #1e2820;
+  --border2:    #2a3830;
+  --accent:     #00e676;
+  --accent-dim: rgba(0,230,118,.12);
+  --accent-glow:rgba(0,230,118,.25);
+  --amber:      #ffb300;
+  --amber-dim:  rgba(255,179,0,.1);
+  --blue:       #40c4ff;
+  --blue-dim:   rgba(64,196,255,.1);
+  --text:       #ddeedd;
+  --text2:      #7a9e88;
+  --text3:      #3d5445;
+  --mono:       'JetBrains Mono', monospace;
+  --sans:       'Outfit', sans-serif;
+  --r:          12px;
+  --r-lg:       18px;
+}
+
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  overflow-x: hidden;
+}
+
+/* ═══════════════ NOISE OVERLAY ═══════════════ */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  opacity: .028;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ═══════════════ GRID BACKGROUND ═══════════════ */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 48px 48px;
+  opacity: .35;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ═══════════════ PAGE LAYOUT ═══════════════ */
+.page {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+}
+
+/* ═══════════════ TOPBAR ═══════════════ */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 32px;
+  height: 58px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(8,12,9,.85);
+  backdrop-filter: blur(12px);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  gap: 16px;
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.logo-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-glow);
+  background: var(--accent-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.logo-mark svg { display: block; }
+
+.logo-text {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -.3px;
+}
+
+.logo-text em {
+  font-style: normal;
+  color: var(--accent);
+}
+
+.topbar-center {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.nav-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 4px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--border2);
+  color: var(--text3);
+  cursor: pointer;
+  transition: all .2s;
+  background: transparent;
+  letter-spacing: .3px;
+  white-space: nowrap;
+}
+
+.nav-pill.active, .nav-pill:hover {
+  border-color: var(--accent-glow);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.status-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text2);
+  padding: 5px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--border2);
+  background: var(--panel);
+}
+
+.pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+  animation: breathe 2.5s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%,100% { opacity: 1; box-shadow: 0 0 8px var(--accent); }
+  50%      { opacity: .4; box-shadow: 0 0 3px var(--accent); }
+}
+
+.ext-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text2);
+  text-decoration: none;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border2);
+  background: var(--panel);
+  transition: all .2s;
+}
+
+.ext-btn:hover {
+  border-color: var(--accent-glow);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+/* ═══════════════ MAIN CONTENT ═══════════════ */
+.main {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 0;
+  height: calc(100vh - 58px - 48px);
+}
+
+/* ═══════════════ SIDEBAR ═══════════════ */
+.sidebar {
+  border-right: 1px solid var(--border);
+  padding: 24px 20px;
+  overflow-y: auto;
+  background: rgba(13,18,16,.6);
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  animation: slideIn .4s ease both;
+}
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(-12px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+.sidebar::-webkit-scrollbar { width: 3px; }
+.sidebar::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+.section-label {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text3);
+  margin-bottom: 10px;
+}
+
+/* strategy cards in sidebar */
+.strat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.strat-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all .18s;
+}
+
+.strat-item:hover {
+  border-color: var(--border2);
+  background: var(--accent-dim);
+}
+
+.strat-item.active {
+  border-color: var(--accent-glow);
+  background: var(--accent-dim);
+}
+
+.strat-icon {
+  font-size: 16px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color .18s;
+}
+
+.strat-item.active .strat-icon,
+.strat-item:hover  .strat-icon {
+  border-color: var(--accent-glow);
+}
+
+.strat-info { flex: 1; min-width: 0; }
+
+.strat-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strat-item.active .strat-name { color: var(--accent); }
+
+.strat-desc {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text3);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* info boxes */
+.info-box {
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 14px;
+  background: var(--panel);
+}
+
+.info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.info-row:last-child { border-bottom: none; }
+
+.info-key {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text3);
+}
+
+.info-val {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text2);
+}
+
+.info-val.green { color: var(--accent); }
+.info-val.amber { color: var(--amber); }
+.info-val.blue  { color: var(--blue);  }
+
+/* tag cloud */
+.tag-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tc-tag {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 3px 9px;
+  border-radius: 20px;
+  border: 1px solid var(--border2);
+  color: var(--text3);
+}
+
+.tc-tag.g { border-color: rgba(0,230,118,.25); color: var(--accent); background: var(--accent-dim); }
+.tc-tag.a { border-color: rgba(255,179,0,.25);  color: var(--amber);  background: var(--amber-dim); }
+.tc-tag.b { border-color: rgba(64,196,255,.25); color: var(--blue);   background: var(--blue-dim);  }
+
+/* ═══════════════ IFRAME AREA ═══════════════ */
+.frame-area {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: fadeUp .5s .1s ease both;
+}
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* chrome bar */
+.chrome-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg2);
+  flex-shrink: 0;
+}
+
+.win-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.wd {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+
+.wd-r { background: #ff5f57; }
+.wd-y { background: #febc2e; }
+.wd-g { background: #28c840; }
+
+.addr-bar {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border2);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text3);
+  overflow: hidden;
+}
+
+.addr-bar svg { flex-shrink: 0; opacity: .5; }
+
+.addr-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.addr-text strong {
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.chrome-actions {
+  display: flex;
+  gap: 7px;
+}
+
+.c-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border2);
+  background: transparent;
+  color: var(--text3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all .18s;
+}
+
+.c-btn:hover {
+  border-color: var(--accent-glow);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+/* iframe itself */
+.iframe-wrap {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+.iframe-wrap iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+/* loading overlay */
+.loading-overlay {
+  position: absolute;
+  inset: 0;
+  background: var(--bg2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  z-index: 10;
+  transition: opacity .4s;
+}
+
+.loading-overlay.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.spinner {
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--border2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.loading-text {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text2);
+  letter-spacing: .5px;
+}
+
+/* ═══════════════ FOOTER ═══════════════ */
+.footer {
+  height: 48px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 32px;
+  background: rgba(8,12,9,.9);
+  backdrop-filter: blur(8px);
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.foot-left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.foot-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text3);
+}
+
+.foot-item svg { opacity: .45; }
+
+.foot-right {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text3);
+}
+
+/* ═══════════════ GLOW BLOBS ═══════════════ */
+.blob {
+  position: fixed;
+  border-radius: 50%;
+  filter: blur(80px);
+  pointer-events: none;
+  z-index: 0;
+  animation: drift 12s ease-in-out infinite alternate;
+}
+
+.blob-1 {
+  width: 400px;
+  height: 400px;
+  background: rgba(0,230,118,.04);
+  top: -100px;
+  right: 10%;
+  animation-delay: 0s;
+}
+
+.blob-2 {
+  width: 300px;
+  height: 300px;
+  background: rgba(64,196,255,.03);
+  bottom: 10%;
+  left: 5%;
+  animation-delay: -4s;
+}
+
+@keyframes drift {
+  from { transform: translate(0, 0) scale(1); }
+  to   { transform: translate(20px, 30px) scale(1.05); }
+}
+
+/* ═══════════════ SCROLLBAR ═══════════════ */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<div class="blob blob-1"></div>
+<div class="blob blob-2"></div>
+
+<div class="page">
+
+  <!-- ══ TOPBAR ══ -->
+  <header class="topbar">
+    <a class="logo" href="#">
+      <div class="logo-mark">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#00e676" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+        </svg>
+      </div>
+      <span class="logo-text">多策略<em>RAG</em></span>
+    </a>
+
+    <nav class="topbar-center">
+      <button class="nav-pill active">問答介面</button>
+      <button class="nav-pill">說明文件</button>
+      <button class="nav-pill">策略比較</button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="status-badge">
+        <div class="pulse"></div>
+        HF Space 運行中
+      </div>
+      <a class="ext-btn" href="https://andy0422088-20260607rag-chromadb.hf.space" target="_blank">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        新分頁開啟
+      </a>
+    </div>
+  </header>
+
+  <!-- ══ MAIN GRID ══ -->
+  <div class="main">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+
+      <!-- RAG Strategies -->
+      <div>
+        <div class="section-label">RAG 策略</div>
+        <div class="strat-list">
+          <div class="strat-item active">
+            <div class="strat-icon">🔍</div>
+            <div class="strat-info">
+              <div class="strat-name">語意搜尋</div>
+              <div class="strat-desc">ChromaDB 向量相似度</div>
+            </div>
+          </div>
+          <div class="strat-item">
+            <div class="strat-icon">📊</div>
+            <div class="strat-info">
+              <div class="strat-name">TF-IDF</div>
+              <div class="strat-desc">字元 n-gram 關鍵詞</div>
+            </div>
+          </div>
+          <div class="strat-item">
+            <div class="strat-icon">⚡</div>
+            <div class="strat-info">
+              <div class="strat-name">混合搜尋</div>
+              <div class="strat-desc">語意 + TF-IDF 合併</div>
+            </div>
+          </div>
+          <div class="strat-item">
+            <div class="strat-icon">🎯</div>
+            <div class="strat-info">
+              <div class="strat-name">重新排序</div>
+              <div class="strat-desc">LLM 二次評分</div>
+            </div>
+          </div>
+          <div class="strat-item">
+            <div class="strat-icon">🔄</div>
+            <div class="strat-info">
+              <div class="strat-name">多查詢擴展</div>
+              <div class="strat-desc">多角度問題聯合搜尋</div>
+            </div>
+          </div>
+          <div class="strat-item">
+            <div class="strat-icon">✂️</div>
+            <div class="strat-info">
+              <div class="strat-name">上下文壓縮</div>
+              <div class="strat-desc">LLM 精簡相關句子</div>
+            </div>
+          </div>
+          <div class="strat-item">
+            <div class="strat-icon">📂</div>
+            <div class="strat-info">
+              <div class="strat-name">父子文檔</div>
+              <div class="strat-desc">小片段 → 大片段</div>
+            </div>
+          </div>
+          <div class="strat-item">
+            <div class="strat-icon">💡</div>
+            <div class="strat-info">
+              <div class="strat-name">HyDE</div>
+              <div class="strat-desc">假設性答案再搜尋</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- System Info -->
+      <div>
+        <div class="section-label">系統資訊</div>
+        <div class="info-box">
+          <div class="info-row">
+            <span class="info-key">LLM</span>
+            <span class="info-val green">llama-3.1-8b</span>
+          </div>
+          <div class="info-row">
+            <span class="info-key">向量庫</span>
+            <span class="info-val amber">ChromaDB</span>
+          </div>
+          <div class="info-row">
+            <span class="info-key">Embedding</span>
+            <span class="info-val blue">MiniLM-L12</span>
+          </div>
+          <div class="info-row">
+            <span class="info-key">支援格式</span>
+            <span class="info-val">PDF · DOCX</span>
+          </div>
+          <div class="info-row">
+            <span class="info-key">Chunk Size</span>
+            <span class="info-val">800 / 300</span>
+          </div>
+          <div class="info-row">
+            <span class="info-key">版本</span>
+            <span class="info-val green">v2.0</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tags -->
+      <div>
+        <div class="section-label">技術棧</div>
+        <div class="tag-cloud">
+          <span class="tc-tag g">Groq API</span>
+          <span class="tc-tag g">Gradio</span>
+          <span class="tc-tag a">ChromaDB</span>
+          <span class="tc-tag a">TF-IDF</span>
+          <span class="tc-tag b">SentenceTransformers</span>
+          <span class="tc-tag b">pypdf</span>
+          <span class="tc-tag">python-docx</span>
+          <span class="tc-tag">scikit-learn</span>
+          <span class="tc-tag">HF Spaces</span>
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- IFRAME AREA -->
+    <div class="frame-area">
+
+      <!-- Chrome Bar -->
+      <div class="chrome-bar">
+        <div class="win-dots">
+          <div class="wd wd-r"></div>
+          <div class="wd wd-y"></div>
+          <div class="wd wd-g"></div>
+        </div>
+
+        <div class="addr-bar">
+          <svg width="11" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+          <span class="addr-text">
+            <strong>andy0422088-20260607rag-chromadb</strong>.hf.space
+          </span>
+        </div>
+
+        <div class="chrome-actions">
+          <button class="c-btn" title="重新整理" onclick="reloadFrame()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <a class="c-btn" href="https://andy0422088-20260607rag-chromadb.hf.space" target="_blank" title="新分頁">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </a>
+        </div>
+      </div>
+
+      <!-- iframe + loading -->
+      <div class="iframe-wrap">
+        <div class="loading-overlay" id="loader">
+          <div class="spinner"></div>
+          <span class="loading-text">載入 RAG 系統中…</span>
+        </div>
+        <iframe
+          id="rag-frame"
+          src="https://andy0422088-20260607rag-chromadb.hf.space"
+          title="多策略 RAG 文件問答系統"
+          loading="lazy"
+          allow="clipboard-read; clipboard-write"
+          onload="hideLoader()"
+        ></iframe>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ══ FOOTER ══ -->
+  <footer class="footer">
+    <div class="foot-left">
+      <div class="foot-item">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Hugging Face Spaces
+      </div>
+      <div class="foot-item">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+        PersistentClient · ./chroma_db
+      </div>
+      <div class="foot-item">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+        paraphrase-multilingual-MiniLM-L12-v2
+      </div>
+    </div>
+    <div class="foot-right">多策略 RAG 文件問答系統 v2 · 2026</div>
+  </footer>
+
+</div>
+
+<script>
+function hideLoader() {
+  const el = document.getElementById('loader');
+  if (el) el.classList.add('hidden');
+}
+
+function reloadFrame() {
+  const frame = document.getElementById('rag-frame');
+  const loader = document.getElementById('loader');
+  if (loader) loader.classList.remove('hidden');
+  frame.src = frame.src;
+}
+
+// sidebar strategy highlight (visual only)
+document.querySelectorAll('.strat-item').forEach(item => {
+  item.addEventListener('click', () => {
+    document.querySelectorAll('.strat-item').forEach(i => i.classList.remove('active'));
+    item.classList.add('active');
+  });
+});
+
+// nav pill highlight (visual only)
+document.querySelectorAll('.nav-pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('.nav-pill').forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+  });
+});
+
+// safety: hide loader after 12s if onload doesn't fire
+setTimeout(() => hideLoader(), 12000);
+</script>
+</body>
+</html>
